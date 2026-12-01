@@ -9,7 +9,7 @@ on:
 jobs:
   upgrade:
     runs-on: windows-2025
-    timeout-minutes: 28
+    timeout-minutes: 54
     permissions:
       contents: write # Private release drafts require push access. Token is used only in this download step.
     steps:
@@ -34,6 +34,9 @@ jobs:
           }
           gh api "repos/$env:GITHUB_REPOSITORY/contents/windows-smoke.ps1?ref=$env:GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' | Set-Content -Encoding utf8 windows-smoke.ps1
           if($LASTEXITCODE){throw 'Cannot read validation script'}
-      - name: Install the old version, create customer data, then upgrade in place
+      - name: Install previous release and save customer fixtures
         shell: pwsh
-        run: ./windows-smoke.ps1
+        run: ./windows-smoke.ps1 old
+      - name: Install update and verify the existing customer data
+        shell: pwsh
+        run: ./windows-smoke.ps1 new

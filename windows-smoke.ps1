@@ -1,14 +1,29 @@
+param([ValidateSet('old','new')] [string]$Phase)
 $ErrorActionPreference='Stop'
 $install=Join-Path $env:RUNNER_TEMP '客户安装\Content Studio'
 $project=Join-Path $env:RUNNER_TEMP '项目原文件'
-New-Item -ItemType Directory -Path $project | Out-Null
+New-Item -ItemType Directory -Path $project -Force | Out-Null
 $media=Join-Path $project '原片.mp4'
-[IO.File]::WriteAllText($media,'known-original-media')
+if($Phase -eq 'old'){[IO.File]::WriteAllText($media,'known-original-media')}
 function Install-Studio($source) {
  Write-Output "Installing $source into the custom directory"
  $file=(Get-ChildItem "$source/*.exe").FullName
- $p=Start-Process $file -ArgumentList "/S /D=$install" -PassThru
- if(!$p.WaitForExit(480000) -or $p.ExitCode -ne 0){throw "NSIS $source failed ($($p.ExitCode))"}
+ $p=Start-Process $file -ArgumentList "/S /currentuser /D=$install" -PassThru
+ $limit=(Get-Date).AddMinutes(23)
+ while(!$p.WaitForExit(60000)){
+  $p.Refresh()
+  $files=if(Test-Path $install){@(Get-ChildItem -LiteralPath $install -Recurse -File -ErrorAction SilentlyContinue).Length}else{0}
+  Write-Output "NSIS $source PID $($p.Id), CPU $($p.CPU), window $($p.MainWindowTitle), files in target $files, temp disk free $([math]::Round((Get-PSDrive -Name $install.Substring(0,1)).Free/1GB,1)) GB"
+  if($p.MainWindowHandle -ne 0){
+   Add-Type -AssemblyName UIAutomationClient
+   $window=[System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+   $children=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+   Write-Output (($children | ForEach-Object {$_.Current.Name} | Where-Object {$_} | Select-Object -First 16) -join ' | ')
+   if($files -eq 0 -and $children.Count -gt 0){throw 'Silent installer is waiting for an interactive dialog; see controls above'}
+  }
+  if((Get-Date) -gt $limit){throw "NSIS $source timeout"}
+ }
+ if($p.ExitCode -ne 0){throw "NSIS $source exited $($p.ExitCode)"}
 }
 function Start-Studio {
  $exe=Join-Path $install '内容工作台.exe'
@@ -39,6 +54,8 @@ function Stop-Studio {
  if(!$p -or !$p.CloseMainWindow() -or !$p.WaitForExit(45000)){throw 'Desktop failed to close gracefully'}
 }
 function Post($path,$body){Invoke-RestMethod "$url$path" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ($body|ConvertTo-Json -Depth 12 -Compress)}
+$checkpoint=Join-Path $env:RUNNER_TEMP 'user-baseline.json'
+if($Phase -eq 'old'){
 Install-Studio 'OLD'
 Start-Studio
 Post '/api/config' @{presetId='custom';api='openai-completions';model='fixture';apiKey='dummy-ci-only';baseUrl='https://model.example.invalid/v1'} | Out-Null
@@ -48,6 +65,11 @@ Post '/api/workspace' @{revision=[int]$existing.revision;bundle=@{accounts=@(@{i
 $oldState=$state
 Stop-Studio
 $secretHash=(Get-FileHash (Join-Path $state 'model-config.json')).Hash
+@{state=$oldState;hash=$secretHash} | ConvertTo-Json | Set-Content $checkpoint
+return
+}
+$before=Get-Content -Raw $checkpoint | ConvertFrom-Json
+$oldState=$before.state;$secretHash=$before.hash
 Install-Studio 'NEW'
 Start-Studio
 if($state -ne $oldState){throw 'User data directory changed'}
