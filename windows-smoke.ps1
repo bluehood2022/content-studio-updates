@@ -36,9 +36,10 @@ function Stop-Studio {
 function Post($path,$body){Invoke-RestMethod "$url$path" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ($body|ConvertTo-Json -Depth 12 -Compress)}
 Install-Studio 'OLD'
 Start-Studio
-Post '/api/config' @{model='fixture';apiKey='dummy-ci-only';baseUrl='https://model.example.invalid/v1'} | Out-Null
+Post '/api/config' @{presetId='custom';api='openai-completions';model='fixture';apiKey='dummy-ci-only';baseUrl='https://model.example.invalid/v1'} | Out-Null
 $ep=@{id='ep';accountId='a';episodeNo=1;title='升级项目';script='保留原稿';__empty=$false;assets=@(@{assetId='asset-one';path=$media})}
-Post '/api/workspace' @{revision=0;bundle=@{accounts=@(@{id='a';name='升级账号';platforms=@()});current=$ep;archive=@()}} | Out-Null
+$existing=(Invoke-RestMethod "$url/api/workspace" -Headers $headers).workspace
+Post '/api/workspace' @{revision=[int]$existing.revision;bundle=@{accounts=@(@{id='a';name='升级账号';platforms=@()});current=$ep;archive=@()}} | Out-Null
 $oldState=$state
 Stop-Studio
 $secretHash=(Get-FileHash (Join-Path $state 'model-config.json')).Hash
