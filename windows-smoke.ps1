@@ -5,6 +5,7 @@ New-Item -ItemType Directory -Path $project | Out-Null
 $media=Join-Path $project '原片.mp4'
 [IO.File]::WriteAllText($media,'known-original-media')
 function Install-Studio($source) {
+ Write-Output "Installing $source into the custom directory"
  $file=(Get-ChildItem "$source/*.exe").FullName
  $p=Start-Process $file -ArgumentList "/S /D=$install" -PassThru
  if(!$p.WaitForExit(480000) -or $p.ExitCode -ne 0){throw "NSIS $source failed ($($p.ExitCode))"}
@@ -23,9 +24,13 @@ function Start-Studio {
    if(!$ready){continue}
    $script:url=$ready.Matches[0].Groups[1].Value
    try {$token=(Invoke-RestMethod "$url/api/bootstrap" -TimeoutSec 2).token} catch {continue}
-   $script:headers=@{Authorization="Bearer $token"};$script:state=$root;return
+   $script:headers=@{Authorization="Bearer $token"};$script:state=$root;Write-Output 'Installed desktop service is ready';return
   }
   Start-Sleep -Seconds 1
+ }
+ foreach($name in @('content-studio-desktop','内容工作台')){
+  $log=Join-Path (Join-Path $env:APPDATA $name) 'runtime.log'
+  if(Test-Path $log){Get-Content $log -Tail 12 | Write-Output}
  }
  throw 'Installed desktop did not start its local service'
 }
