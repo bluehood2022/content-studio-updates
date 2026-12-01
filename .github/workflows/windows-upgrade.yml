@@ -1,0 +1,39 @@
+name: Windows upgrade validation
+on:
+  workflow_dispatch:
+    inputs:
+      old_tag: {description: Previous release or validation draft, required: true}
+      new_tag: {description: Candidate release draft, required: true}
+      old_sha: {description: SHA256 of previous installer, required: true}
+      new_sha: {description: SHA256 of candidate installer, required: true}
+jobs:
+  upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 28
+    permissions:
+      contents: write # Private release drafts require push access. Token is used only in this download step.
+    steps:
+      - name: Download both verified installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD_TAG: ${{ inputs.old_tag }}
+          NEW_TAG: ${{ inputs.new_tag }}
+          OLD_SHA: ${{ inputs.old_sha }}
+          NEW_SHA: ${{ inputs.new_sha }}
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach ($name in 'OLD','NEW') {
+            $tag=[Environment]::GetEnvironmentVariable($name+'_TAG')
+            $sha=[Environment]::GetEnvironmentVariable($name+'_SHA')
+            if($tag -notmatch '^[a-zA-Z0-9.-]+$' -or $sha -notmatch '^[0-9a-fA-F]{64}$'){throw 'Invalid release identity'}
+            gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern '*.exe' --dir $name
+            if($LASTEXITCODE){throw 'Download failed'}
+            $files=@(Get-ChildItem "$name/*.exe")
+            if($files.Count -ne 1 -or (Get-FileHash $files[0] -Algorithm SHA256).Hash -ne $sha){throw 'Installer checksum mismatch'}
+          }
+          gh api "repos/$env:GITHUB_REPOSITORY/contents/windows-smoke.ps1?ref=$env:GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' | Set-Content -Encoding utf8 windows-smoke.ps1
+          if($LASTEXITCODE){throw 'Cannot read validation script'}
+      - name: Install the old version, create customer data, then upgrade in place
+        shell: pwsh
+        run: ./windows-smoke.ps1
