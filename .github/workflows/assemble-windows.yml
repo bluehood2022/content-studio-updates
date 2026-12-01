@@ -1,0 +1,34 @@
+name: Assemble verified Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      previous: {description: Previous stable version, required: true}
+      candidate: {description: New draft version, required: true}
+      sha256: {description: Locally verified installer SHA-256, required: true}
+permissions:
+  contents: write
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reconstruct and upload exact installer to its release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous }}
+          CANDIDATE: ${{ inputs.candidate }}
+          EXPECTED: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$PREVIOUS" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CANDIDATE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$(gh release view "v$CANDIDATE" --json isDraft --jq .isDraft)" == true ]]
+          old="ContentStudio-Setup-$PREVIOUS-win-x64.exe"
+          new="ContentStudio-Setup-$CANDIDATE-win-x64.exe"
+          gh release download "v$PREVIOUS" -p "$old" -p "$old.blockmap"
+          gh release download "v$CANDIDATE" -p "$new.blockmap" -p build-delta.bin
+          python3 .github/scripts/windows-delta.py --old-map "$old.blockmap" --new-map "$new.blockmap" --input "$old" --delta build-delta.bin --output "$new" --sha256 "$EXPECTED"
+          gh release upload "v$CANDIDATE" "$new" --clobber
+          gh release delete-asset "v$CANDIDATE" build-delta.bin --yes
